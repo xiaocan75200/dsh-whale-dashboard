@@ -17,8 +17,26 @@ export const name = 'whale-dashboard'
 /** The web server is the only hard dependency; llm is read optionally. */
 export const inject = ['webServer']
 
-/** Full-scale reading of the speedometer, tokens per second. */
+/** Minimum full-scale reading of the speedometer, tokens per second. */
 const GAUGE_MAX = 120
+
+/** Nice full-scale stops; each divides by four into whole-number tick labels. */
+const GAUGE_CAPS = [120, 240, 480, 960, 1200, 2400]
+
+/** Ceiling for reported output speed; faster bursts still read 2400 tok/s. */
+const SPEED_CEILING = 2400
+
+function niceGaugeMax(topSpeed) {
+  for (const cap of GAUGE_CAPS) if (topSpeed <= cap) return cap
+  return GAUGE_CAPS[GAUGE_CAPS.length - 1]
+}
+
+/** Tokens per second over the generation window, bounded to the gauge ceiling. */
+function measureSpeed(tokens, genMs) {
+  if (!(genMs > 0)) return null
+  const raw = tokens / (genMs / 1000)
+  return Number.isFinite(raw) ? Math.min(SPEED_CEILING, raw) : null
+}
 
 /** Days of providers kept in the plan list even when today's usage is zero. */
 const PLAN_LOOKBACK_DAYS = 7
@@ -54,6 +72,8 @@ export function apply(ctx) {
   const active = new Map()
   /** Most recently finished stream summary. */
   let last = null
+  /** Recent finished speeds; drives the adaptive speedometer full-scale. */
+  const recentSpeeds = []
 
   /** Latest non-zero provider-reported output tokens, or null. */
   function officialOutput(a) {
@@ -81,11 +101,15 @@ export function apply(ctx) {
       endedAt: a.endedAt,
       totalMs: a.endedAt - a.startedAt,
       ttftMs,
-      speed: genMs > 0 ? tokens / (genMs / 1000) : null,
+      speed: measureSpeed(tokens, genMs),
       outputTokens: tokens,
       estimated: off === null,
       ok: !a.error,
       error: a.error || null,
+    }
+    if (typeof last.speed === 'number' && Number.isFinite(last.speed)) {
+      recentSpeeds.push(last.speed)
+      if (recentSpeeds.length > 20) recentSpeeds.shift()
     }
     active.delete(a.id)
   }
@@ -251,7 +275,7 @@ export function apply(ctx) {
       startedAt: a.startedAt,
       elapsedMs: now - a.startedAt,
       ttftMs: a.firstTokenAt ? Math.max(0, a.firstTokenAt - a.startedAt) : null,
-      speed: genMs > 0 ? tokens / (genMs / 1000) : null,
+      speed: measureSpeed(tokens, genMs),
       outputTokens: tokens,
       estimated: off === null,
       activeCount: active.size,
@@ -270,11 +294,18 @@ export function apply(ctx) {
   async function snapshot() {
     const names = providerNames()
     const ledger = await readLedger()
+    const live = liveSnapshot()
+    let topSpeed = 0
+    for (const s of recentSpeeds) if (s > topSpeed) topSpeed = s
+    if (last && typeof last.speed === 'number' && last.speed > topSpeed) topSpeed = last.speed
+    if (live && typeof live.speed === 'number' && live.speed > topSpeed) topSpeed = live.speed
+    // Full-scale grows with the busy traffic and never drops below 120 tok/s.
+    const gaugeMax = niceGaugeMax(topSpeed)
     return {
       ok: true,
-      gaugeMax: GAUGE_MAX,
+      gaugeMax,
       now: Date.now(),
-      live: liveSnapshot(),
+      live,
       last,
       today: buildToday(ledger, names),
       ledger: ledger ? 'ok' : 'missing',

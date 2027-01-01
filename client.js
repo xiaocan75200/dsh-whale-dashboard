@@ -28,6 +28,7 @@ window.__ModuleLoader__.load({
     var VIEW_ID = 'dsh-whale-dashboard'
     var TAB_KIND = 'whale-dashboard'
     var TITLE = '小鲸鱼仪表盘'
+    var TITLE_SHORT = '小鲸鱼表盘'
     var PLACEMENT_KEY = 'dsh-whale-dashboard.placement.v1'
     var GAUGE_MAX = 120
     var MONO = 'ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace'
@@ -175,14 +176,16 @@ window.__ModuleLoader__.load({
       var d = (state && state.data) || {}
       var active = !!(d.live && d.live.active)
       var src = active ? d.live : d.last
-      if (!src) return { speed: null, ttft: null, active: false, watching: false, src: null, live: null }
+      var max = typeof d.gaugeMax === 'number' && d.gaugeMax > 0 ? d.gaugeMax : GAUGE_MAX
+      if (!src) return { speed: null, ttft: null, active: false, estimated: false, src: null, live: null, max: max }
       return {
         speed: typeof src.speed === 'number' ? src.speed : null,
         ttft: typeof src.ttftMs === 'number' ? src.ttftMs : null,
         active: active,
-        watching: active,
+        estimated: !!src.estimated,
         src: src,
         live: d.live || null,
+        max: max,
       }
     }
 
@@ -196,7 +199,8 @@ window.__ModuleLoader__.load({
       var mini = !!props.mini
       var speed = props.speed
       var active = !!props.active
-      var f = speed == null ? 0 : Math.max(0, Math.min(1, speed / GAUGE_MAX))
+      var max = typeof props.max === 'number' && props.max > 0 ? props.max : GAUGE_MAX
+      var f = speed == null ? 0 : Math.max(0, Math.min(1, speed / max))
       var start = 150
       var sweep = 240
       var cx = 110
@@ -244,7 +248,7 @@ window.__ModuleLoader__.load({
               y2: p2[1].toFixed(1),
               stroke: major ? C.sub : C.border2,
               strokeWidth: major ? 2 : 1,
-              opacity: major ? 0.85 : 0.55,
+              opacity: major ? 1 : 0.7,
             }),
           )
           if (major) {
@@ -257,12 +261,12 @@ window.__ModuleLoader__.load({
                   x: lp[0].toFixed(1),
                   y: lp[1].toFixed(1),
                   fill: C.sub,
-                  fontSize: 9,
+                  fontSize: 9.5,
                   textAnchor: 'middle',
                   dominantBaseline: 'middle',
                   fontFamily: MONO,
                 },
-                String(i * 10),
+                String(Math.round((max * i) / 12)),
               ),
             )
           }
@@ -416,8 +420,9 @@ window.__ModuleLoader__.load({
                 setPlacement(opt.key)
               },
               style: {
-                fontSize: 10.5,
-                padding: '4px 9px',
+                fontSize: 11,
+                padding: '5px 10px',
+                minHeight: 26,
                 borderRadius: 7,
                 border: '1px solid ' + (sel ? C.accent : C.border),
                 background: sel ? C.surface2 : 'transparent',
@@ -425,6 +430,7 @@ window.__ModuleLoader__.load({
                 cursor: 'pointer',
                 fontFamily: 'inherit',
                 lineHeight: 1.2,
+                boxSizing: 'border-box',
               },
             },
             opt.label,
@@ -452,9 +458,14 @@ window.__ModuleLoader__.load({
       var d = data || {}
       var today = d.today || { calls: 0, tokens: 0, cost: 0, plans: [] }
       var plans = today.plans || []
-      var statusText = g.active ? (g.ttft == null ? '等待首字' : '生成中') : '空闲'
+      var has = !!data
       var src = g.src
+      var statusText = g.active ? (g.ttft == null ? '等待首字' : '生成中') : g.speed == null ? '空闲' : '空闲 · 上次'
       var modelLine = src && src.model ? (src.provider ? src.provider + ' / ' : '') + src.model : '还没有模型调用'
+      var speedText = g.speed == null ? '--' : (g.estimated ? '≈' : '') + g.speed.toFixed(1)
+      var callsText = has ? fmtInt(today.calls) : '--'
+      var tokensText = has ? fmtTokens(today.tokens) : '--'
+      var costText = has ? '¥' + (Number(today.cost) || 0).toFixed(2) : '--'
       var liveBadge = g.active
         ? h(
             'span',
@@ -499,21 +510,19 @@ window.__ModuleLoader__.load({
           liveBadge,
           badge,
         ),
-        error
-          ? h('div', { style: { fontSize: 10.5, color: C.err } }, '读数失败：' + error + '（DSH 主程序里没有加载 Host 半？）')
-          : null,
+        error ? h('div', { style: { fontSize: 10.5, color: C.err } }, '读数失败：' + error) : null,
         h(
           'div',
           { style: { display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' } },
           h(
             'div',
             { style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, minWidth: 150, flex: '0 0 auto' } },
-            h(SpeedGauge, { speed: g.speed, active: g.active }),
+            h(SpeedGauge, { speed: g.speed, active: g.active, max: g.max }),
             h(
               'div',
-              { style: { display: 'flex', alignItems: 'baseline', gap: 4, fontFamily: MONO } },
-              h('span', { style: { fontSize: 26, fontWeight: 700, lineHeight: 1, fontVariantNumeric: 'tabular-nums', color: g.speed == null ? C.sub : C.text } }, g.speed == null ? '--' : g.speed.toFixed(1)),
-              h('span', { style: { fontSize: 10, color: C.sub } }, 'tok/s'),
+              { style: { display: 'flex', alignItems: 'baseline', gap: 4, fontFamily: MONO }, title: g.active ? '本次请求的输出速度' + (g.estimated ? '（生成中，按已输出字符估算）' : '') : '上一次请求的输出速度' },
+              h('span', { style: { fontSize: 26, fontWeight: 700, lineHeight: 1, fontVariantNumeric: 'tabular-nums', color: g.speed == null ? C.sub : C.text } }, speedText),
+              h('span', { style: { fontSize: 10, color: C.sub } }, g.estimated && g.active ? 'tok/s 估' : 'tok/s'),
             ),
             h('div', { title: modelLine, style: { fontSize: 9.5, color: C.sub, maxWidth: 176, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, modelLine),
           ),
@@ -523,15 +532,18 @@ window.__ModuleLoader__.load({
             h(StatCard, {
               label: '首字节 TTFT',
               value: fmtMs(g.ttft),
-              title: g.active ? '本次请求的首字节时间' : g.ttft == null ? '还没有测到首字节时间' : '上一次请求的首字节时间',
+              title:
+                (g.active ? '本次请求' : '上一次请求') +
+                '的首字节时间（实测流式首片）' +
+                (g.active ? '；顶部状态显示本次' : '；顶部状态显示空闲 · 上次'),
             }),
-            h(StatCard, { label: '今日调用', value: fmtInt(today.calls), unit: '次' }),
+            h(StatCard, { label: '今日调用', value: callsText, unit: has ? '次' : '' }),
             h(StatCard, {
               label: '今日 Token',
-              value: fmtTokens(today.tokens),
-              title: '入 ' + fmtInt(today.inputTokens) + ' · 出 ' + fmtInt(today.outputTokens) + ' · 缓存读 ' + fmtInt(today.cacheReadTokens),
+              value: tokensText,
+              title: '今日 Token 含缓存读写：入 ' + fmtInt(today.inputTokens) + ' · 出 ' + fmtInt(today.outputTokens) + ' · 缓存读 ' + fmtInt(today.cacheReadTokens),
             }),
-            h(StatCard, { label: '今日花费', value: '¥' + (Number(today.cost) || 0).toFixed(2), title: '来自 DSH 本地用量账本，套餐内流量通常记为 ¥0.00' }),
+            h(StatCard, { label: '今日花费', value: costText, title: '来自 DSH 本地用量账本；套餐内流量通常记为 ¥0.00' }),
           ),
         ),
         h(
@@ -551,7 +563,12 @@ window.__ModuleLoader__.load({
         ),
         h(PlacementPicker),
         data
-          ? h('div', { style: { display: 'flex', justifyContent: 'space-between', fontSize: 9, color: C.sub, opacity: 0.8 } }, h('span', null, '速度与首字节按实测流式时间戳计算'), h('span', null, '更新 ' + fmtClock(data.updatedAt)))
+          ? h(
+              'div',
+              { style: { display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6, fontSize: 10, color: C.sub } },
+              h('span', null, 'TTFT 实测 · 生成中速度估算 · Token 含缓存 · ¥0.00 多为套餐内流量'),
+              h('span', null, '更新 ' + fmtClock(data.updatedAt)),
+            )
           : null,
       )
     }
@@ -566,7 +583,33 @@ window.__ModuleLoader__.load({
       var setOpen = openSt[1]
       var g = gaugeValue(live)
       var d = live.data || {}
+      var has = !!live.data
       var today = d.today || {}
+      var speedText = g.speed == null ? '--' : (g.estimated ? '≈' : '') + g.speed.toFixed(1)
+      var stateText = g.active ? (g.ttft == null ? '等待首字' : g.estimated ? '生成中 · 估' : '生成中') : g.speed == null ? '空闲' : '空闲 · 上次'
+      var kids = []
+      kids.push(h(SpeedGauge, { key: 'g', speed: g.speed, active: g.active, mini: true, max: g.max }))
+      if (open) {
+        // Expanded: the panel below repeats the readings, so the strip becomes a header only.
+        kids.push(h('span', { key: 't', style: { fontSize: 11.5, fontWeight: 650, letterSpacing: 0.4, whiteSpace: 'nowrap' } }, TITLE))
+        kids.push(h('span', { key: 's', style: { fontSize: 9.5, color: g.active ? C.ok : C.sub, whiteSpace: 'nowrap' } }, g.active ? 'LIVE' : '空闲'))
+        kids.push(h('span', { key: 'c', style: { marginLeft: 'auto', color: C.sub, fontSize: 10.5, flexShrink: 0 } }, '收起 ▴'))
+      } else {
+        kids.push(
+          h(
+            'span',
+            { key: 'v', style: { fontFamily: MONO, fontWeight: 700, fontSize: 13, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' } },
+            speedText,
+            h('span', { style: { fontWeight: 400, fontSize: 9.5, color: C.sub } }, ' tok/s'),
+          ),
+        )
+        kids.push(h('span', { key: 'st', style: { fontSize: 9.5, color: g.active ? C.ok : C.sub, whiteSpace: 'nowrap' } }, stateText))
+        kids.push(h(Chip, { key: 'ttft', label: 'TTFT', value: fmtMs(g.ttft) }))
+        kids.push(h(Chip, { key: 'calls', label: '调用', value: has ? fmtInt(today.calls) : '--' }))
+        kids.push(h(Chip, { key: 'tok', label: 'Token', value: has ? fmtTokens(today.tokens) : '--' }))
+        kids.push(h(Chip, { key: 'cost', label: '花费', value: has ? '¥' + (Number(today.cost) || 0).toFixed(2) : '--' }))
+        kids.push(h('span', { key: 'x', style: { marginLeft: 'auto', color: C.sub, fontSize: 10.5, flexShrink: 0 } }, '展开 ▾'))
+      }
       var btn = h(
         'button',
         {
@@ -574,11 +617,11 @@ window.__ModuleLoader__.load({
           onClick: function () {
             setOpen(!open)
           },
-          title: '点击展开 ' + TITLE,
+          title: open ? '收起 ' + TITLE : '点击展开 ' + TITLE,
           style: {
             display: 'flex',
             alignItems: 'center',
-            gap: 12,
+            gap: 10,
             flexWrap: 'wrap',
             width: '100%',
             padding: '4px 12px',
@@ -594,18 +637,7 @@ window.__ModuleLoader__.load({
             lineHeight: 1.3,
           },
         },
-        h(SpeedGauge, { speed: g.speed, active: g.active, mini: true }),
-        h(
-          'span',
-          { style: { fontFamily: MONO, fontWeight: 700, fontSize: 13, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' } },
-          g.speed == null ? '--' : g.speed.toFixed(1),
-          h('span', { style: { fontWeight: 400, fontSize: 9.5, color: C.sub } }, ' tok/s'),
-        ),
-        h(Chip, { label: 'TTFT', value: fmtMs(g.ttft) }),
-        h(Chip, { label: '调用', value: fmtInt(today.calls) }),
-        h(Chip, { label: 'Token', value: fmtTokens(today.tokens) }),
-        h(Chip, { label: '花费', value: '¥' + (Number(today.cost) || 0).toFixed(2) }),
-        h('span', { style: { marginLeft: 'auto', color: C.sub, fontSize: 10.5, flexShrink: 0 } }, open ? '收起 ▴' : '展开 ▾'),
+        kids,
       )
       return h(
         'div',
@@ -668,9 +700,13 @@ window.__ModuleLoader__.load({
             lineHeight: 1,
           },
         },
-        h(SpeedGauge, { speed: g.speed, active: g.active, mini: true }),
+        h(SpeedGauge, { speed: g.speed, active: g.active, mini: true, max: g.max }),
         wide
-          ? h('span', { style: { fontVariantNumeric: 'tabular-nums', color: g.active ? C.text : C.sub } }, g.speed == null ? '仪表盘' : g.speed.toFixed(0) + ' tok/s')
+          ? h(
+              'span',
+              { style: { fontVariantNumeric: 'tabular-nums', color: g.active ? C.text : C.sub } },
+              g.speed == null ? '仪表盘' : (g.estimated ? '≈' : '') + g.speed.toFixed(0) + ' tok/s',
+            )
           : null,
       )
       var panel = null
@@ -743,8 +779,22 @@ window.__ModuleLoader__.load({
       if (placement !== 'right') return null
       return h(
         'div',
-        { style: { height: '100%', overflowY: 'auto', padding: 12, boxSizing: 'border-box', color: C.text } },
-        h(DashboardPanel, { state: live }),
+        { style: { height: '100%', overflowY: 'auto', padding: 10, boxSizing: 'border-box', color: C.text } },
+        h(
+          'div',
+          {
+            style: {
+              padding: 12,
+              borderRadius: 14,
+              border: '1px solid ' + C.border,
+              background: 'var(--dsw-alias-bg-overlay)',
+              backdropFilter: 'blur(18px)',
+              WebkitBackdropFilter: 'blur(18px)',
+              boxSizing: 'border-box',
+            },
+          },
+          h(DashboardPanel, { state: live }),
+        ),
       )
     }
 
@@ -793,7 +843,7 @@ window.__ModuleLoader__.load({
             id: VIEW_ID,
             kind: TAB_KIND,
             title: function () {
-              return TITLE
+              return TITLE_SHORT
             },
           })
         }, 'whale-dashboard: right tab type')

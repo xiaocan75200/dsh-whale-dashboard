@@ -2,7 +2,7 @@
 
 汽车仪表盘风格的 DeepSeek Harness 模型调用仪表盘。零依赖，一个 bundle 同时提供 Host 与 Web 客户端两半。
 
-![输入框下展开的仪表盘](docs/screenshots/composer.png)
+![左栏底部点开的仪表盘](docs/screenshots/left.png)
 
 ## 功能
 
@@ -29,8 +29,10 @@
 
 - 实时速度与 TTFT 来自 Host 对 `llm/stream` 的只读观测（流式分片时间戳），不改写模型输出
 - 调用次数、Token、花费来自 `$DSH_HOME/dsh-usage/usage-ledger.json`（`@linxin666/dsh-usage` 维护）
-- 生成过程中速度为估算值（按字符粗略折算），结束后改用提供方上报的 outputTokens；面板上不区分显示，但数值以官方 usage 为准
-- 仪表满量程 120 tok/s，超出时数字照常显示、指针打满
+- 生成过程中速度为估算值（按字符粗略折算，数字前带 `≈`），结束后改用提供方上报的 outputTokens
+- 速度表满量程会随最近速度自动缩放（120 起步，240 / 480 / 960 / 1200 / 2400… 档），指针不再常驻打满
+- 「今日 Token」含缓存读写；「今日花费」是账本口径，套餐内流量通常记为 ¥0.00
+- 空闲时显示的是「上一次请求」的速度与 TTFT，状态区会标注「空闲 · 上次」
 
 ## 安装
 
