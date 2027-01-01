@@ -197,6 +197,7 @@ window.__ModuleLoader__.load({
 
     function SpeedGauge(props) {
       var mini = !!props.mini
+      var small = !!props.small && !mini
       var speed = props.speed
       var active = !!props.active
       var max = typeof props.max === 'number' && props.max > 0 ? props.max : GAUGE_MAX
@@ -300,8 +301,8 @@ window.__ModuleLoader__.load({
         'svg',
         {
           viewBox: '0 0 220 150',
-          width: mini ? 46 : 196,
-          height: mini ? 32 : 134,
+          width: mini ? 46 : small ? 164 : 196,
+          height: mini ? 32 : small ? 112 : 134,
           'aria-hidden': true,
           style: { display: 'block', overflow: 'visible', flexShrink: 0, marginBottom: mini ? -4 : 0 },
         },
@@ -359,6 +360,7 @@ window.__ModuleLoader__.load({
 
     function PlanRow(props) {
       var p = props.plan
+      var compact = !!props.compact
       var pct = props.total > 0 ? Math.max(1, Math.round((p.tokens / props.total) * 100)) : 0
       var models = (p.models || []).slice().sort(function (a, b) {
         return b.tokens - a.tokens
@@ -372,16 +374,16 @@ window.__ModuleLoader__.load({
       }
       return h(
         'div',
-        { title: planTooltip(p), style: { display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 } },
+        { title: planTooltip(p), style: { display: 'flex', flexDirection: 'column', gap: compact ? 2 : 3, minWidth: 0 } },
         h(
           'div',
           { style: { display: 'flex', alignItems: 'baseline', gap: 8, minWidth: 0 } },
-          h('span', { style: { fontSize: 11.5, fontWeight: 600, flex: '1 1 auto', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, p.name),
-          h('span', { style: { fontSize: 11.5, fontFamily: MONO, fontVariantNumeric: 'tabular-nums', flex: '0 0 auto' } }, fmtTokens(p.tokens)),
+          h('span', { style: { fontSize: compact ? 11 : 11.5, fontWeight: 600, flex: '1 1 auto', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, p.name),
+          h('span', { style: { fontSize: compact ? 11 : 11.5, fontFamily: MONO, fontVariantNumeric: 'tabular-nums', flex: '0 0 auto' } }, fmtTokens(p.tokens)),
         ),
         h(
           'div',
-          { style: { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, fontSize: 9.5, color: C.sub } },
+          { style: { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, fontSize: compact ? 9 : 9.5, color: C.sub } },
           h('span', { style: { flex: '1 1 auto', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontFamily: MONO } }, modelText),
           h('span', { style: { flex: '0 0 auto', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' } }, '调用 ' + fmtInt(p.calls) + ' · ¥' + (Number(p.cost) || 0).toFixed(2)),
         ),
@@ -393,7 +395,8 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function PlacementPicker() {
+    function PlacementPicker(props) {
+      var narrow = !!(props && props.narrow)
       var placement = usePlacement()
       return h(
         'div',
@@ -401,9 +404,9 @@ window.__ModuleLoader__.load({
           style: {
             display: 'flex',
             alignItems: 'center',
-            gap: 6,
+            gap: narrow ? 5 : 6,
             flexWrap: 'wrap',
-            paddingTop: 8,
+            paddingTop: narrow ? 6 : 8,
             borderTop: '1px solid ' + C.border,
           },
         },
@@ -420,9 +423,9 @@ window.__ModuleLoader__.load({
                 setPlacement(opt.key)
               },
               style: {
-                fontSize: 11,
-                padding: '5px 10px',
-                minHeight: 26,
+                fontSize: narrow ? 10.5 : 11,
+                padding: narrow ? '4px 8px' : '5px 10px',
+                minHeight: narrow ? 24 : 26,
                 borderRadius: 7,
                 border: '1px solid ' + (sel ? C.accent : C.border),
                 background: sel ? C.surface2 : 'transparent',
@@ -452,6 +455,7 @@ window.__ModuleLoader__.load({
     // ---- full dashboard (pure, takes a useDashboard() state) ----------------
     function DashboardPanel(props) {
       var state = props.state || {}
+      var narrow = !!props.narrow
       var data = state.data
       var error = state.error
       var g = gaugeValue(state)
@@ -501,7 +505,7 @@ window.__ModuleLoader__.load({
 
       return h(
         'div',
-        { style: { display: 'flex', flexDirection: 'column', gap: 10, color: C.text, fontSize: 12, lineHeight: 1.35, fontFamily: 'inherit' } },
+        { style: { display: 'flex', flexDirection: 'column', gap: narrow ? 8 : 10, color: C.text, fontSize: 12, lineHeight: 1.35, fontFamily: 'inherit' } },
         h(
           'div',
           { style: { display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 } },
@@ -513,22 +517,22 @@ window.__ModuleLoader__.load({
         error ? h('div', { style: { fontSize: 10.5, color: C.err } }, '读数失败：' + error) : null,
         h(
           'div',
-          { style: { display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' } },
+          { style: { display: 'flex', gap: narrow ? 8 : 12, alignItems: narrow ? 'stretch' : 'center', flexWrap: 'wrap', flexDirection: narrow ? 'column' : 'row' } },
           h(
             'div',
-            { style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, minWidth: 150, flex: '0 0 auto' } },
-            h(SpeedGauge, { speed: g.speed, active: g.active, max: g.max }),
+            { style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, minWidth: narrow ? 0 : 150, alignSelf: narrow ? 'center' : 'auto', flex: '0 0 auto' } },
+            h(SpeedGauge, { speed: g.speed, active: g.active, max: g.max, small: narrow }),
             h(
               'div',
               { style: { display: 'flex', alignItems: 'baseline', gap: 4, fontFamily: MONO }, title: g.active ? '本次请求的输出速度' + (g.estimated ? '（生成中，按已输出字符估算）' : '') : '上一次请求的输出速度' },
-              h('span', { style: { fontSize: 26, fontWeight: 700, lineHeight: 1, fontVariantNumeric: 'tabular-nums', color: g.speed == null ? C.sub : C.text } }, speedText),
+              h('span', { style: { fontSize: narrow ? 23 : 26, fontWeight: 700, lineHeight: 1, fontVariantNumeric: 'tabular-nums', color: g.speed == null ? C.sub : C.text } }, speedText),
               h('span', { style: { fontSize: 10, color: C.sub } }, g.estimated && g.active ? 'tok/s 估' : 'tok/s'),
             ),
-            h('div', { title: modelLine, style: { fontSize: 9.5, color: C.sub, maxWidth: 176, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, modelLine),
+            h('div', { title: modelLine, style: { fontSize: 9.5, color: C.sub, maxWidth: narrow ? 220 : 176, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, modelLine),
           ),
           h(
             'div',
-            { style: { flex: '1 1 160px', minWidth: 150, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 } },
+            { style: { flex: narrow ? '0 0 auto' : '1 1 160px', minWidth: narrow ? 0 : 150, width: narrow ? '100%' : 'auto', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: narrow ? 6 : 8 } },
             h(StatCard, {
               label: '首字节 TTFT',
               value: fmtMs(g.ttft),
@@ -548,7 +552,7 @@ window.__ModuleLoader__.load({
         ),
         h(
           'div',
-          { style: { display: 'flex', flexDirection: 'column', gap: 7 } },
+          { style: { display: 'flex', flexDirection: 'column', gap: narrow ? 5 : 7 } },
           h(
             'div',
             { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 10, color: C.sub } },
@@ -558,14 +562,14 @@ window.__ModuleLoader__.load({
           plans.length === 0
             ? h('div', { style: { fontSize: 11, color: C.sub, padding: '4px 0' } }, data ? '今天还没有模型调用' : '读取中…')
             : plans.map(function (p) {
-                return h(PlanRow, { key: p.provider, plan: p, total: today.tokens })
+                return h(PlanRow, { key: p.provider, plan: p, total: today.tokens, compact: narrow })
               }),
         ),
-        h(PlacementPicker),
+        h(PlacementPicker, { narrow: narrow }),
         data
           ? h(
               'div',
-              { style: { display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6, fontSize: 10, color: C.sub } },
+              { style: { display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6, fontSize: narrow ? 9 : 10, color: C.sub } },
               h('span', null, 'TTFT 实测 · 生成中速度估算 · Token 含缓存 · ¥0.00 多为套餐内流量'),
               h('span', null, '更新 ' + fmtClock(data.updatedAt)),
             )
@@ -675,6 +679,36 @@ window.__ModuleLoader__.load({
       var open = openSt[0]
       var setOpen = openSt[1]
       var g = gaugeValue(live)
+
+      // Expanded sidebar: a persistent inline panel docked at the left sidebar
+      // foot (the slot's container is a full-width flex row above Settings).
+      if (wide) {
+        return h(
+          'div',
+          { style: { flex: '1 1 0%', minWidth: 0, boxSizing: 'border-box', padding: '2px 6px 6px' } },
+          h(
+            'div',
+            {
+              role: 'region',
+              'aria-label': TITLE,
+              style: {
+                padding: 10,
+                borderRadius: 12,
+                border: '1px solid ' + C.border,
+                background: 'var(--dsw-alias-bg-overlay)',
+                backdropFilter: 'blur(18px)',
+                WebkitBackdropFilter: 'blur(18px)',
+                color: C.text,
+                boxSizing: 'border-box',
+                maxHeight: '54vh',
+                overflowY: 'auto',
+              },
+            },
+            h(DashboardPanel, { state: live, narrow: true }),
+          ),
+        )
+      }
+
       var btn = h(
         'button',
         {
