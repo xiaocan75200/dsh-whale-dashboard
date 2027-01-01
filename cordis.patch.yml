@@ -1,0 +1,6 @@
+# 小鲸鱼仪表盘 bundle layer: one row mounts both halves — the host side
+# (llm/stream observer + /whale-dashboard/status) and the client side
+# (composer strip, sidebar-foot pill, right-sidebar tab).
+- insert:
+    - id: whale-dashboard
+      name: dsh-whale-dashboard

@@ -1,0 +1,305 @@
+/**
+ * 小鲸鱼仪表盘 — Host half.
+ *
+ * Watches every streaming model call through the `llm/stream` waterfall to
+ * measure time-to-first-token and output speed live, and folds the local
+ * dsh-usage ledger into today's per-plan token/cost rows. Everything is served
+ * read-only on GET /whale-dashboard/status for the browser half.
+ *
+ * @module dsh-whale-dashboard
+ */
+import { readFile, stat } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+
+export const name = 'whale-dashboard'
+
+/** The web server is the only hard dependency; llm is read optionally. */
+export const inject = ['webServer']
+
+/** Full-scale reading of the speedometer, tokens per second. */
+const GAUGE_MAX = 120
+
+/** Days of providers kept in the plan list even when today's usage is zero. */
+const PLAN_LOOKBACK_DAYS = 7
+
+function localDateKey(d = new Date()) {
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+
+/** Rough token estimate: CJK glyphs ~0.65 tok, ASCII ~0.25 tok. */
+function estimateTokens(text) {
+  let n = 0
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i)
+    const wide = (c >= 0x2e80 && c <= 0x9fff) || (c >= 0xf900 && c <= 0xfaff) || (c >= 0xff00 && c <= 0xffef)
+    n += wide ? 0.65 : 0.25
+  }
+  return n
+}
+
+/** Read a numeric field defensively. */
+function num(v) {
+  const n = Number(v)
+  return Number.isFinite(n) ? n : 0
+}
+
+export function apply(ctx) {
+  const dshHome = (process.env.DSH_HOME && process.env.DSH_HOME.trim()) || join(homedir(), '.dsh')
+  const ledgerPath = join(dshHome, 'dsh-usage', 'usage-ledger.json')
+
+  let seq = 0
+  /** @type {Map<number, any>} */
+  const active = new Map()
+  /** Most recently finished stream summary. */
+  let last = null
+
+  /** Latest non-zero provider-reported output tokens, or null. */
+  function officialOutput(a) {
+    const u = a.usage
+    if (!u) return null
+    const v = num(u.outputTokens)
+    return v > 0 ? v : null
+  }
+
+  function tokensOf(a) {
+    const off = officialOutput(a)
+    return off !== null ? off : Math.max(0, Math.round(a.estTokens))
+  }
+
+  function finish(a) {
+    a.endedAt = Date.now()
+    const off = officialOutput(a)
+    const tokens = tokensOf(a)
+    const genMs = a.firstTokenAt ? Math.max(1, (a.lastDeltaAt || a.endedAt) - a.firstTokenAt) : 0
+    const ttftMs = a.firstTokenAt ? Math.max(0, a.firstTokenAt - a.startedAt) : null
+    last = {
+      provider: a.provider,
+      model: a.model,
+      startedAt: a.startedAt,
+      endedAt: a.endedAt,
+      totalMs: a.endedAt - a.startedAt,
+      ttftMs,
+      speed: genMs > 0 ? tokens / (genMs / 1000) : null,
+      outputTokens: tokens,
+      estimated: off === null,
+      ok: !a.error,
+      error: a.error || null,
+    }
+    active.delete(a.id)
+  }
+
+  // Wrap every model stream: observe chunks without changing them.
+  ctx.on('llm/stream', function (options, next) {
+    const startedAt = Date.now()
+    const a = {
+      id: ++seq,
+      provider: String(options && options.provider || ''),
+      model: String(options && options.model || ''),
+      startedAt,
+      firstTokenAt: null,
+      lastDeltaAt: null,
+      estTokens: 0,
+      usage: null,
+      error: null,
+    }
+    active.set(a.id, a)
+    let inner
+    try {
+      inner = next()
+    } catch (error) {
+      a.error = String(error && error.message || error)
+      finish(a)
+      throw error
+    }
+    return (async function* () {
+      try {
+        for await (const chunk of inner) {
+          const t = Date.now()
+          if (chunk && typeof chunk === 'object') {
+            if (chunk.type === 'text-delta' || chunk.type === 'reasoning-delta') {
+              if (a.firstTokenAt === null) a.firstTokenAt = t
+              a.estTokens += estimateTokens(String(chunk.text || ''))
+              a.lastDeltaAt = t
+            } else if (chunk.type === 'tool-call-delta') {
+              if (a.firstTokenAt === null) a.firstTokenAt = t
+              a.estTokens += estimateTokens(String(chunk.argumentsDelta || ''))
+              a.lastDeltaAt = t
+            } else if (chunk.type === 'usage' && chunk.usage) {
+              a.usage = chunk.usage
+            }
+          }
+          yield chunk
+        }
+      } catch (error) {
+        a.error = String(error && error.message || error)
+        throw error
+      } finally {
+        finish(a)
+      }
+    })()
+  })
+
+  // ---- usage ledger -------------------------------------------------------
+  let ledgerCache = { mtimeMs: -1, data: null }
+
+  async function readLedger() {
+    try {
+      const st = await stat(ledgerPath)
+      if (st.mtimeMs !== ledgerCache.mtimeMs || ledgerCache.data === null) {
+        const raw = await readFile(ledgerPath, 'utf8')
+        ledgerCache = { mtimeMs: st.mtimeMs, data: JSON.parse(raw) }
+      }
+      return ledgerCache.data
+    } catch {
+      return null
+    }
+  }
+
+  function providerNames() {
+    const out = {}
+    try {
+      const llm = ctx.get('llm')
+      if (llm && typeof llm.listProviders === 'function') {
+        const list = llm.listProviders()
+        if (Array.isArray(list)) {
+          for (const p of list) {
+            if (p && p.id) out[String(p.id)] = String(p.name || p.id)
+          }
+        }
+      }
+    } catch {
+      // Provider directory is optional here.
+    }
+    return out
+  }
+
+  function buildToday(ledger, names) {
+    const todayKey = localDateKey()
+    const days = (ledger && ledger.days) || {}
+    const day = days[todayKey] || {}
+    const lookbackKeys = Object.keys(days).sort().slice(-PLAN_LOOKBACK_DAYS)
+
+    /** @type {Map<string, any>} */
+    const plans = new Map()
+    const ensure = (provider) => {
+      let p = plans.get(provider)
+      if (!p) {
+        p = {
+          provider,
+          name: names[provider] || provider,
+          calls: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, tokens: 0, cost: 0,
+          models: [],
+        }
+        plans.set(provider, p)
+      }
+      return p
+    }
+
+    // Providers seen in the last few days stay listed with zero usage today.
+    for (const key of lookbackKeys) {
+      for (const provider of Object.keys(days[key] || {})) ensure(provider)
+    }
+
+    const totals = { calls: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, tokens: 0, cost: 0 }
+    for (const [provider, models] of Object.entries(day)) {
+      const p = ensure(provider)
+      for (const [model, v] of Object.entries(models || {})) {
+        if (!v || typeof v !== 'object') continue
+        const calls = num(v.calls)
+        const input = num(v.inputTokens)
+        const output = num(v.outputTokens)
+        const cacheRead = num(v.cacheReadTokens)
+        const cacheWrite = num(v.cacheWriteTokens)
+        const cost = num(v.cost)
+        const tokens = input + output + cacheRead + cacheWrite
+        p.models.push({ model, calls, inputTokens: input, outputTokens: output, cacheReadTokens: cacheRead, tokens, cost })
+        p.calls += calls
+        p.inputTokens += input
+        p.outputTokens += output
+        p.cacheReadTokens += cacheRead
+        p.tokens += tokens
+        p.cost += cost
+        totals.calls += calls
+        totals.inputTokens += input
+        totals.outputTokens += output
+        totals.cacheReadTokens += cacheRead
+        totals.tokens += tokens
+        totals.cost += cost
+      }
+    }
+
+    const planList = [...plans.values()]
+      .sort((a, b) => b.tokens - a.tokens || a.name.localeCompare(b.name))
+
+    return { date: todayKey, ...totals, plans: planList }
+  }
+
+  function liveSnapshot() {
+    if (active.size === 0) return null
+    let a = null
+    for (const item of active.values()) if (!a || item.id > a.id) a = item
+    const now = Date.now()
+    const genMs = a.firstTokenAt ? Math.max(1, (a.lastDeltaAt || now) - a.firstTokenAt) : 0
+    const tokens = tokensOf(a)
+    const off = officialOutput(a)
+    return {
+      active: true,
+      provider: a.provider,
+      model: a.model,
+      startedAt: a.startedAt,
+      elapsedMs: now - a.startedAt,
+      ttftMs: a.firstTokenAt ? Math.max(0, a.firstTokenAt - a.startedAt) : null,
+      speed: genMs > 0 ? tokens / (genMs / 1000) : null,
+      outputTokens: tokens,
+      estimated: off === null,
+      activeCount: active.size,
+    }
+  }
+
+  function sendJson(res, status, payload) {
+    try {
+      res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+      res.end(JSON.stringify(payload))
+    } catch {
+      // Client hung up.
+    }
+  }
+
+  async function snapshot() {
+    const names = providerNames()
+    const ledger = await readLedger()
+    return {
+      ok: true,
+      gaugeMax: GAUGE_MAX,
+      now: Date.now(),
+      live: liveSnapshot(),
+      last,
+      today: buildToday(ledger, names),
+      ledger: ledger ? 'ok' : 'missing',
+      updatedAt: Date.now(),
+    }
+  }
+
+  ctx.effect(function* () {
+    yield ctx.webServer.register({
+      kind: 'prefix',
+      path: '/whale-dashboard',
+      handler: (req, res) => {
+        const path = String(req.url || '').split('?')[0].replace(/\/+$/, '')
+        if (req.method !== 'GET' && req.method !== 'HEAD') {
+          sendJson(res, 405, { ok: false, error: 'read-only endpoint' })
+          return
+        }
+        if (path === '/whale-dashboard/status') {
+          snapshot()
+            .then((payload) => sendJson(res, 200, payload))
+            .catch((error) => sendJson(res, 500, { ok: false, error: String(error && error.message || error) }))
+          return
+        }
+        sendJson(res, 404, { ok: false, error: 'unknown endpoint' })
+      },
+    }, 'whale-dashboard routes')
+  }, 'whale-dashboard: http routes')
+}

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Whale Dashboard",
+    "description": "A car-dashboard-style gauge for model calls: live output speed, time to first token, today's call count, token usage and per-plan spend. Switch between the left sidebar foot, the right sidebar and below the composer.",
+    "detail": "docs/DETAIL.md"
+  }
+}
