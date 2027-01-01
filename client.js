@@ -197,7 +197,8 @@ window.__ModuleLoader__.load({
 
     function SpeedGauge(props) {
       var mini = !!props.mini
-      var small = !!props.small && !mini
+      var tiny = !!props.tiny && !mini
+      var small = !!props.small && !mini && !tiny
       var speed = props.speed
       var active = !!props.active
       var max = typeof props.max === 'number' && props.max > 0 ? props.max : GAUGE_MAX
@@ -252,7 +253,7 @@ window.__ModuleLoader__.load({
               opacity: major ? 1 : 0.7,
             }),
           )
-          if (major) {
+          if (major && !tiny) {
             var lp = polar(cx, cy, 54, ang)
             children.push(
               h(
@@ -281,7 +282,7 @@ window.__ModuleLoader__.load({
           x2: cx,
           y2: cy - 62,
           stroke: active ? C.accent : C.text,
-          strokeWidth: mini ? 5 : 3.2,
+          strokeWidth: mini ? 5 : tiny ? 7 : 3.2,
           strokeLinecap: 'round',
           transform: 'rotate(' + needleRot.toFixed(2) + ' ' + cx + ' ' + cy + ')',
         }),
@@ -291,18 +292,18 @@ window.__ModuleLoader__.load({
           key: 'cap',
           cx: cx,
           cy: cy,
-          r: mini ? 9 : 7,
+          r: mini ? 9 : tiny ? 11 : 7,
           fill: C.surface,
           stroke: active ? C.accent : C.sub,
-          strokeWidth: mini ? 4 : 2.4,
+          strokeWidth: mini ? 4 : tiny ? 5 : 2.4,
         }),
       )
       return h(
         'svg',
         {
           viewBox: '0 0 220 150',
-          width: mini ? 46 : small ? 140 : 196,
-          height: mini ? 32 : small ? 95 : 134,
+          width: mini ? 46 : tiny ? 104 : small ? 140 : 196,
+          height: mini ? 32 : tiny ? 71 : small ? 95 : 134,
           'aria-hidden': true,
           style: { display: 'block', overflow: 'visible', flexShrink: 0, marginBottom: mini ? -4 : 0 },
         },
@@ -421,7 +422,7 @@ window.__ModuleLoader__.load({
             borderTop: '1px solid ' + C.border,
           },
         },
-        h('span', { style: { fontSize: 10, color: C.sub, marginRight: 2 } }, '显示位置'),
+        narrow ? null : h('span', { style: { fontSize: 10, color: C.sub, marginRight: 2 } }, '显示位置'),
         PLACEMENTS.map(function (opt) {
           var sel = placement === opt.key
           return h(
@@ -463,6 +464,163 @@ window.__ModuleLoader__.load({
       )
     }
 
+    // ---- fuel gauge (plan quota / balance) ----------------------------------
+    var FUEL_KEY = 'dsh-whale-dashboard.fuelPlan.v1'
+
+    function readFuelPlan() {
+      try {
+        return window.localStorage.getItem(FUEL_KEY) || ''
+      } catch (e) {
+        return ''
+      }
+    }
+
+    function saveFuelPlan(v) {
+      try {
+        if (v) window.localStorage.setItem(FUEL_KEY, v)
+        else window.localStorage.removeItem(FUEL_KEY)
+      } catch (e) {}
+    }
+
+    var fuelSelState = { value: readFuelPlan(), listeners: [] }
+
+    function setFuelSelPersisted(v) {
+      fuelSelState.value = v || ''
+      saveFuelPlan(fuelSelState.value)
+      var list = fuelSelState.listeners.slice()
+      for (var i = 0; i < list.length; i++) {
+        try {
+          list[i](fuelSelState.value)
+        } catch (e) {}
+      }
+    }
+
+    function useFuelSelection() {
+      var st = useState(fuelSelState.value)
+      useEffect(function () {
+        var fn = function (v) {
+          st[1](v)
+        }
+        fuelSelState.listeners.push(fn)
+        return function () {
+          var i = fuelSelState.listeners.indexOf(fn)
+          if (i >= 0) fuelSelState.listeners.splice(i, 1)
+        }
+      }, [])
+      return [st[0], setFuelSelPersisted]
+    }
+
+    function pickFuel(fuel, selected) {
+      var plans = (fuel && fuel.plans) || []
+      if (selected) {
+        for (var i = 0; i < plans.length; i++) if (plans[i].provider === selected) return plans[i]
+      }
+      var def = fuel && fuel.defaultProvider
+      if (def) {
+        for (var j = 0; j < plans.length; j++) if (plans[j].provider === def) return plans[j]
+      }
+      return plans.length > 0 ? plans[0] : null
+    }
+
+    function fuelReadout(p) {
+      if (!p) return { big: '--', unit: '', sub: '' }
+      if (p.kind === 'credits') {
+        if (p.ok && typeof p.remainingFraction === 'number') {
+          var frac = Math.max(0, Math.min(1, p.remainingFraction))
+          return {
+            big: (frac * 100).toFixed(1) + '%',
+            unit: '剩余',
+            sub: '剩 ' + fmtTokens(p.remainingCredits) + ' / ' + fmtTokens(p.totalCredits) + ' Credits',
+          }
+        }
+        return { big: '--', unit: p.loading ? '读取中' : '不可用', sub: p.error || '' }
+      }
+      if (p.kind === 'balance') return { big: '¥' + (Number(p.balance) || 0).toFixed(2), unit: '余额', sub: '按量计费' }
+      if (p.kind === 'local') return { big: '本地', unit: '不限量', sub: 'Ollama 本地模型' }
+      return { big: '--', unit: '无余额数据', sub: p.error || '' }
+    }
+
+    var FUEL_BTN_STYLE = {
+      display: 'inline-flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      width: 20,
+      height: 20,
+      padding: 0,
+      borderRadius: 6,
+      border: '1px solid ' + C.border,
+      background: 'transparent',
+      color: C.text,
+      cursor: 'pointer',
+      fontSize: 13,
+      lineHeight: 1,
+      fontFamily: 'inherit',
+    }
+
+    function FuelGauge(props) {
+      var tiny = !!props.tiny
+      var known = typeof props.fraction === 'number' && isFinite(props.fraction)
+      var f = known ? Math.max(0, Math.min(1, props.fraction)) : 0
+      var start = 180
+      var sweep = 180
+      var cx = 110
+      var cy = 102
+      var r = 80
+      var sp = polar(cx, cy, r, start)
+      var ep = polar(cx, cy, r, start + sweep)
+      var bg = 'M ' + sp[0].toFixed(2) + ' ' + sp[1].toFixed(2) + ' A ' + r + ' ' + r + ' 0 0 1 ' + ep[0].toFixed(2) + ' ' + ep[1].toFixed(2)
+      var cur = start + sweep * f
+      var cp = polar(cx, cy, r, cur)
+      var prog = known && f > 0.001 ? 'M ' + sp[0].toFixed(2) + ' ' + sp[1].toFixed(2) + ' A ' + r + ' ' + r + ' 0 0 1 ' + cp[0].toFixed(2) + ' ' + cp[1].toFixed(2) : null
+      var low = known && f < 0.2
+      var fuelColor = low ? C.warn : C.accent
+      var children = []
+      children.push(h('circle', { key: 'dial', cx: cx, cy: cy, r: 84, fill: tiny ? 'transparent' : C.surface2, opacity: tiny ? 0 : 0.55 }))
+      children.push(h('path', { key: 'bg', d: bg, fill: 'none', stroke: C.border2, strokeWidth: 10, strokeLinecap: 'round', opacity: 0.7 }))
+      if (prog) children.push(h('path', { key: 'prog', d: prog, fill: 'none', stroke: fuelColor, strokeWidth: 10, strokeLinecap: 'round', style: low ? undefined : { filter: 'drop-shadow(0 0 4px ' + C.accent + ')' } }))
+      if (!tiny) {
+        for (var i = 0; i <= 4; i++) {
+          var ang = start + (sweep * i) / 4
+          var p1 = polar(cx, cy, 68, ang)
+          var p2 = polar(cx, cy, 78, ang)
+          children.push(h('line', { key: 't' + i, x1: p1[0].toFixed(1), y1: p1[1].toFixed(1), x2: p2[0].toFixed(1), y2: p2[1].toFixed(1), stroke: C.sub, strokeWidth: i % 2 === 0 ? 2 : 1, opacity: 0.9 }))
+        }
+        var lpE = polar(cx, cy, 55, 180)
+        var lpH = polar(cx, cy, 55, 270)
+        var lpF = polar(cx, cy, 55, 360)
+        children.push(h('text', { key: 'e', x: lpE[0].toFixed(1), y: lpE[1].toFixed(1), fill: C.sub, fontSize: 13, fontFamily: MONO, textAnchor: 'middle', dominantBaseline: 'middle' }, 'E'))
+        children.push(h('text', { key: 'h', x: lpH[0].toFixed(1), y: lpH[1].toFixed(1), fill: C.sub, fontSize: 10, fontFamily: MONO, textAnchor: 'middle', dominantBaseline: 'middle' }, '½'))
+        children.push(h('text', { key: 'f', x: lpF[0].toFixed(1), y: lpF[1].toFixed(1), fill: C.sub, fontSize: 13, fontFamily: MONO, textAnchor: 'middle', dominantBaseline: 'middle' }, 'F'))
+      }
+      if (known) {
+        children.push(
+          h('line', {
+            key: 'needle',
+            x1: cx,
+            y1: cy + 2,
+            x2: cx,
+            y2: cy - 62,
+            stroke: low ? C.warn : C.text,
+            strokeWidth: tiny ? 7 : 3.2,
+            strokeLinecap: 'round',
+            transform: 'rotate(' + (cur + 90).toFixed(2) + ' ' + cx + ' ' + cy + ')',
+          }),
+        )
+      }
+      children.push(h('circle', { key: 'cap', cx: cx, cy: cy, r: tiny ? 11 : 7, fill: C.surface, stroke: known ? fuelColor : C.sub, strokeWidth: tiny ? 5 : 2.4 }))
+      return h(
+        'svg',
+        {
+          viewBox: '0 0 220 150',
+          width: tiny ? 104 : 140,
+          height: tiny ? 71 : 95,
+          'aria-hidden': true,
+          style: { display: 'block', overflow: 'visible', flexShrink: 0, marginBottom: 0 },
+        },
+        children,
+      )
+    }
+
     // ---- full dashboard (pure, takes a useDashboard() state) ----------------
     function DashboardPanel(props) {
       var state = props.state || {}
@@ -474,6 +632,22 @@ window.__ModuleLoader__.load({
       var today = d.today || { calls: 0, tokens: 0, cost: 0, plans: [] }
       var plans = today.plans || []
       var has = !!data
+      // Fuel gauge: default follows the provider actually in use; arrows switch.
+      var fuelPair = useFuelSelection()
+      var fuelSel = fuelPair[0]
+      var setFuelSel = fuelPair[1]
+      var fuel = d.fuel || { plans: [] }
+      var fuelPlans = fuel.plans || []
+      var chosenFuel = pickFuel(fuel, fuelSel)
+      var fr = fuelReadout(chosenFuel)
+      var fuelFrac = chosenFuel && chosenFuel.kind === 'credits' && chosenFuel.ok ? chosenFuel.remainingFraction : null
+      function cycleFuel(delta) {
+        if (fuelPlans.length < 2) return
+        var idx = 0
+        for (var fi = 0; fi < fuelPlans.length; fi++) if (chosenFuel && fuelPlans[fi].provider === chosenFuel.provider) idx = fi
+        var next = fuelPlans[(idx + delta + fuelPlans.length) % fuelPlans.length]
+        setFuelSel(next.provider)
+      }
       var src = g.src
       var statusText = g.active ? (g.ttft == null ? '等待首字' : '生成中') : g.speed == null ? '空闲' : '空闲 · 上次'
       var modelLine = src && src.model ? (src.provider ? src.provider + ' / ' : '') + src.model : '还没有模型调用'
@@ -528,22 +702,48 @@ window.__ModuleLoader__.load({
         error ? h('div', { style: { fontSize: 10.5, color: C.err } }, '读数失败：' + error) : null,
         h(
           'div',
-          { style: { display: 'flex', gap: narrow ? 6 : 12, alignItems: narrow ? 'stretch' : 'center', flexWrap: 'wrap', flexDirection: narrow ? 'column' : 'row' } },
+          { style: { display: 'flex', flexDirection: 'column', gap: narrow ? 5 : 8, minWidth: 0 } },
           h(
             'div',
-            { style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, minWidth: narrow ? 0 : 150, alignSelf: narrow ? 'center' : 'auto', flex: '0 0 auto' } },
-            h(SpeedGauge, { speed: g.speed, active: g.active, max: g.max, small: narrow }),
+            { style: { display: 'flex', gap: narrow ? 4 : 10, alignItems: 'flex-start', justifyContent: 'center', minWidth: 0 } },
             h(
               'div',
-              { style: { display: 'flex', alignItems: 'baseline', gap: 4, fontFamily: MONO }, title: g.active ? '本次请求的输出速度' + (g.estimated ? '（生成中，按已输出字符估算）' : '') : '上一次请求的输出速度' },
-              h('span', { style: { fontSize: narrow ? 21 : 26, fontWeight: 700, lineHeight: 1, fontVariantNumeric: 'tabular-nums', color: g.speed == null ? C.sub : C.text } }, speedText),
-              h('span', { style: { fontSize: 10, color: C.sub } }, g.estimated && g.active ? 'tok/s 估' : 'tok/s'),
+              { style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, flex: narrow ? '1 1 0' : '0 0 auto', minWidth: 0 } },
+              h(SpeedGauge, { speed: g.speed, active: g.active, max: g.max, tiny: narrow, small: !narrow }),
+              h(
+                'div',
+                { style: { display: 'flex', alignItems: 'baseline', gap: 4, fontFamily: MONO }, title: g.active ? '本次请求的输出速度' + (g.estimated ? '（生成中，按已输出字符估算）' : '') : '上一次请求的输出速度' },
+                h('span', { style: { fontSize: narrow ? 18 : 22, fontWeight: 700, lineHeight: 1, fontVariantNumeric: 'tabular-nums', color: g.speed == null ? C.sub : C.text } }, speedText),
+                h('span', { style: { fontSize: 9.5, color: C.sub } }, g.estimated && g.active ? 'tok/s 估' : 'tok/s'),
+              ),
+              narrow ? null : h('div', { title: modelLine, style: { fontSize: 8.5, color: C.sub, maxWidth: 150, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, modelLine),
             ),
-            h('div', { title: modelLine, style: { fontSize: 9.5, color: C.sub, maxWidth: narrow ? 220 : 176, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, modelLine),
+            h(
+              'div',
+              { style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, flex: narrow ? '1 1 0' : '0 0 auto', minWidth: 0 } },
+              h(FuelGauge, { fraction: fuelFrac, tiny: narrow }),
+              h(
+                'div',
+                {
+                  style: { display: 'flex', alignItems: 'baseline', gap: 4, fontFamily: MONO },
+                  title: chosenFuel ? chosenFuel.name + (chosenFuel.error ? ' · ' + chosenFuel.error : '') : '暂无套餐',
+                },
+                h('span', { style: { fontSize: narrow ? 18 : 22, fontWeight: 700, lineHeight: 1, fontVariantNumeric: 'tabular-nums', color: C.text } }, fr.big),
+                h('span', { style: { fontSize: 9, color: C.sub, whiteSpace: 'nowrap' } }, fr.unit),
+              ),
+              h('div', { title: fr.sub || (chosenFuel ? chosenFuel.name : ''), style: { fontSize: 8.5, color: C.sub, maxWidth: narrow ? 108 : 150, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, fr.sub || (chosenFuel ? chosenFuel.name : '暂无套餐')),
+            ),
           ),
           h(
             'div',
-            { style: { flex: narrow ? '0 0 auto' : '1 1 160px', minWidth: narrow ? 0 : 150, width: narrow ? '100%' : 'auto', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: narrow ? 6 : 8 } },
+            { style: { display: 'flex', alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap', gap: 4, fontSize: narrow ? 9 : 10, color: C.sub, minWidth: 0 } },
+            h('span', { style: { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: narrow ? 156 : 230, minWidth: 0 } }, '油量 · ' + (chosenFuel ? chosenFuel.name : '暂无套餐')),
+            h('button', { type: 'button', title: '上一个套餐', onClick: function () { cycleFuel(-1) }, style: FUEL_BTN_STYLE }, '‹'),
+            h('button', { type: 'button', title: '下一个套餐', onClick: function () { cycleFuel(1) }, style: FUEL_BTN_STYLE }, '›'),
+          ),
+          h(
+            'div',
+            { style: { width: '100%', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: narrow ? 5 : 8 } },
             h(StatCard, {
               label: '首字节 TTFT',
               value: fmtMs(g.ttft),
@@ -579,10 +779,10 @@ window.__ModuleLoader__.load({
               }),
         ),
         h(PlacementPicker, { narrow: narrow }),
-        data
+        data && !narrow
           ? h(
               'div',
-              { style: { display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6, fontSize: narrow ? 9 : 10, color: C.sub } },
+              { style: { display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6, fontSize: 10, color: C.sub } },
               h('span', null, 'TTFT 实测 · 生成中速度估算 · Token 含缓存 · ¥0.00 多为套餐内流量'),
               h('span', null, '更新 ' + fmtClock(data.updatedAt)),
             )
@@ -595,6 +795,7 @@ window.__ModuleLoader__.load({
       var placement = usePlacement()
       var openSt = useState(false)
       var live = useDashboard()
+      var fuelPair = useFuelSelection()
       if (placement !== 'composer') return null
       var open = openSt[0]
       var setOpen = openSt[1]
@@ -602,6 +803,8 @@ window.__ModuleLoader__.load({
       var d = live.data || {}
       var has = !!live.data
       var today = d.today || {}
+      var fuelChosen = pickFuel(d.fuel || { plans: [] }, fuelPair[0])
+      var fuelText = fuelChosen && fuelChosen.kind === 'credits' && fuelChosen.ok ? (Math.max(0, Math.min(1, fuelChosen.remainingFraction)) * 100).toFixed(0) + '%' : fuelReadout(fuelChosen).big
       var speedText = g.speed == null ? '--' : (g.estimated ? '≈' : '') + g.speed.toFixed(1)
       var stateText = g.active ? (g.ttft == null ? '等待首字' : g.estimated ? '生成中 · 估' : '生成中') : g.speed == null ? '空闲' : '空闲 · 上次'
       var kids = []
@@ -622,6 +825,7 @@ window.__ModuleLoader__.load({
         )
         kids.push(h('span', { key: 'st', style: { fontSize: 9.5, color: g.active ? C.ok : C.sub, whiteSpace: 'nowrap' } }, stateText))
         kids.push(h(Chip, { key: 'ttft', label: 'TTFT', value: fmtMs(g.ttft) }))
+        kids.push(h(Chip, { key: 'fuel', label: '油量', value: fuelText }))
         kids.push(h(Chip, { key: 'calls', label: '调用', value: has ? fmtInt(today.calls) : '--' }))
         kids.push(h(Chip, { key: 'tok', label: 'Token', value: has ? fmtTokens(today.tokens) : '--' }))
         kids.push(h(Chip, { key: 'cost', label: '花费', value: has ? '¥' + (Number(today.cost) || 0).toFixed(2) : '--' }))
@@ -713,7 +917,7 @@ window.__ModuleLoader__.load({
                 WebkitBackdropFilter: 'blur(18px)',
                 color: C.text,
                 boxSizing: 'border-box',
-                maxHeight: '42vh',
+                maxHeight: '36vh',
                 overflowY: 'auto',
               },
             },

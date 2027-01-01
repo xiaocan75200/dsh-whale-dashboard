@@ -9,6 +9,8 @@
  * @module dsh-whale-dashboard
  */
 import { readFile, stat } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { spawn } from 'node:child_process'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -36,6 +38,102 @@ function measureSpeed(tokens, genMs) {
   if (!(genMs > 0)) return null
   const raw = tokens / (genMs / 1000)
   return Number.isFinite(raw) ? Math.min(SPEED_CEILING, raw) : null
+}
+
+/** Bailian Token Plan personal allowance; Credits, not tokens. */
+const TOKEN_PLAN_TOTAL_CREDITS = 45000
+/** CLI reads the provider console; refresh at most once a minute. */
+const QUOTA_TTL_MS = 60_000
+/** dsh-usage overview (current provider + balances) is refreshed every 5 s. */
+const OVERVIEW_TTL_MS = 5_000
+
+/** Find the `bl` CLI (Bailian console reader) without relying on Electron's PATH. */
+function resolveBl() {
+  const env = process.env
+  const out = []
+  if (env.TOKENPLAN_BL_PATH) out.push(env.TOKENPLAN_BL_PATH)
+  const sep = process.platform === 'win32' ? ';' : ':'
+  const exts = process.platform === 'win32' ? ['.cmd', '.exe', '.bat'] : ['']
+  for (const dir of String(env.PATH || env.Path || '').split(sep)) {
+    if (!dir) continue
+    for (const ext of exts) out.push(join(dir, 'bl' + ext))
+  }
+  if (env.USERPROFILE) out.push(join(env.USERPROFILE, 'AppData', 'Local', 'Programs', 'nodejs', 'bl.cmd'))
+  if (env.APPDATA) out.push(join(env.APPDATA, 'npm', 'bl.cmd'))
+  if (env.HOME) {
+    out.push(join(env.HOME, '.local', 'bin', 'bl'))
+    out.push(join(env.HOME, 'bin', 'bl'))
+  }
+  for (const candidate of out) {
+    try {
+      if (existsSync(candidate)) return candidate
+    } catch {
+      // Keep scanning.
+    }
+  }
+  return undefined
+}
+
+/** Last parseable JSON line from CLI stdout (a warning banner may precede it). */
+function parseLastJsonLine(text) {
+  const lines = String(text || '').split(/\r?\n/)
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i].trim()
+    if (line === '' || (line[0] !== '{' && line[0] !== '[')) continue
+    try {
+      const parsed = JSON.parse(line)
+      if (parsed && typeof parsed === 'object') return parsed
+    } catch {
+      // Not the payload line.
+    }
+  }
+  // Pretty-printed multi-line JSON (what `bl` actually prints).
+  const start = String(text || '').indexOf('{')
+  if (start >= 0) {
+    try {
+      const parsed = JSON.parse(String(text || '').slice(start))
+      if (parsed && typeof parsed === 'object') return parsed
+    } catch {
+      // Not JSON.
+    }
+  }
+  return undefined
+}
+
+/** Run `bl usage token-plan --output json` and parse the raw body. */
+function runBlQuota(blPath) {
+  return new Promise((resolve) => {
+    const args = ['usage', 'token-plan', '--output', 'json', '--timeout', '15']
+    const quoted = /\s/.test(blPath) ? `"${blPath}"` : blPath
+    const cmdline = `${quoted} ${args.join(' ')}`
+    let child
+    try {
+      child = process.platform === 'win32'
+        ? spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', cmdline], { windowsHide: true })
+        : spawn(blPath, args, { windowsHide: true })
+    } catch (error) {
+      resolve({ ok: false, kind: 'spawn', error: String(error && error.message || error) })
+      return
+    }
+    let stdout = ''
+    let stderr = ''
+    const timer = setTimeout(() => {
+      try { child.kill() } catch {}
+      resolve({ ok: false, kind: 'timeout', error: '套餐额度查询超时' })
+    }, 20_000)
+    child.stdout.on('data', (d) => { stdout += String(d) })
+    child.stderr.on('data', (d) => { stderr += String(d) })
+    child.on('error', (error) => {
+      clearTimeout(timer)
+      resolve({ ok: false, kind: 'spawn', error: String(error && error.message || error) })
+    })
+    child.on('close', (code) => {
+      clearTimeout(timer)
+      const body = parseLastJsonLine(stdout)
+      if (body && Number.isFinite(Number(body.per1MonthPercentage))) resolve({ ok: true, body })
+      else resolve({ ok: false, kind: 'shape', error: 'bl 没有返回套餐额度（' + (String(stderr || stdout).trim().slice(0, 120) || ('exit ' + code)) + '）' })
+    })
+  })
 }
 
 /** Days of providers kept in the plan list even when today's usage is zero. */
@@ -74,6 +172,117 @@ export function apply(ctx) {
   let last = null
   /** Recent finished speeds; drives the adaptive speedometer full-scale. */
   const recentSpeeds = []
+
+  // ---- 套餐余量（fuel gauge data） ------------------------------------------
+  let quotaState = { at: 0, ok: false, kind: 'loading', loading: true, error: '读取中', totalCredits: TOKEN_PLAN_TOTAL_CREDITS }
+  let quotaInflight = null
+
+  function refreshQuota() {
+    if (quotaInflight) return quotaInflight
+    const blPath = resolveBl()
+    if (!blPath) {
+      quotaState = { at: Date.now(), ok: false, kind: 'missing', error: '没找到 bl 命令', totalCredits: TOKEN_PLAN_TOTAL_CREDITS, updatedAt: Date.now() }
+      return Promise.resolve(quotaState)
+    }
+    quotaInflight = runBlQuota(blPath).then((result) => {
+      if (!result || result.ok !== true) {
+        quotaState = {
+          at: Date.now(), ok: false, kind: (result && result.kind) || 'unknown',
+          error: (result && result.error) || '套餐额度读取失败',
+          totalCredits: TOKEN_PLAN_TOTAL_CREDITS, updatedAt: Date.now(),
+        }
+        return quotaState
+      }
+      const body = result.body || {}
+      const usedFraction = Math.max(0, Math.min(1, Number(body.per1MonthPercentage) || 0))
+      const total = TOKEN_PLAN_TOTAL_CREDITS
+      const resetMs = Number(body.per1MonthResetTime)
+      quotaState = {
+        at: Date.now(), ok: true, kind: 'credits', source: 'bl usage token-plan',
+        usedFraction, remainingFraction: 1 - usedFraction,
+        remainingCredits: Math.max(0, total * (1 - usedFraction)),
+        usedCredits: total * usedFraction, totalCredits: total,
+        resetAt: Number.isFinite(resetMs) && resetMs > 0 ? resetMs : null,
+        updatedAt: Date.now(),
+      }
+      return quotaState
+    }).catch((error) => {
+      quotaState = {
+        at: Date.now(), ok: false, kind: 'host',
+        error: String(error && error.message || error),
+        totalCredits: TOKEN_PLAN_TOTAL_CREDITS, updatedAt: Date.now(),
+      }
+      return quotaState
+    }).finally(() => { quotaInflight = null })
+    return quotaInflight
+  }
+
+  function quotaNow() {
+    if (!quotaState.updatedAt || Date.now() - quotaState.updatedAt > QUOTA_TTL_MS) refreshQuota()
+    return quotaState
+  }
+
+  // dsh-usage's loopback overview gives the provider currently in use and balances.
+  let overviewCache = { at: 0, port: null, data: null }
+
+  async function getOverview(port) {
+    if (!port) return null
+    if (overviewCache.port === port && Date.now() - overviewCache.at < OVERVIEW_TTL_MS) return overviewCache.data
+    try {
+      const res = await fetch(`http://127.0.0.1:${port}/api/dsh-usage/overview`, { signal: AbortSignal.timeout(2500) })
+      if (res.ok) {
+        const data = await res.json()
+        overviewCache = { at: Date.now(), port, data }
+        return data
+      }
+    } catch {
+      // dsh-usage is optional; the fuel list still has the ledger providers.
+    }
+    return overviewCache.port === port ? overviewCache.data : null
+  }
+
+  function buildFuel(todayPlans, overview, live, lastSummary) {
+    const ovProviders = {}
+    for (const p of (overview && overview.providers) || []) ovProviders[p.provider] = p
+    const base = []
+    const seen = new Set()
+    for (const p of todayPlans) {
+      if (!p || !p.provider || seen.has(p.provider)) continue
+      seen.add(p.provider)
+      base.push({ provider: p.provider, name: (ovProviders[p.provider] && ovProviders[p.provider].displayName) || p.name || p.provider })
+    }
+    const current = overview && overview.current && overview.current.provider
+    if (current && !seen.has(current)) {
+      seen.add(current)
+      base.unshift({ provider: current, name: (ovProviders[current] && ovProviders[current].displayName) || current })
+    }
+    const quota = quotaNow()
+    const plans = base.map((b) => {
+      const provider = b.provider
+      const name = b.name
+      if (/^qwen-token-plan/.test(provider)) {
+        if (!quota.updatedAt) return { provider, name, kind: 'credits', ok: false, loading: true, error: '读取中…', unit: 'Credits', totalCredits: quota.totalCredits }
+        if (quota.ok) {
+          return {
+            provider, name, kind: 'credits', ok: true,
+            remainingFraction: quota.remainingFraction, usedFraction: quota.usedFraction,
+            remainingCredits: quota.remainingCredits, totalCredits: quota.totalCredits,
+            resetAt: quota.resetAt, updatedAt: quota.updatedAt, unit: 'Credits', source: quota.source,
+          }
+        }
+        return { provider, name, kind: 'credits', ok: false, error: quota.error || '套餐额度读取失败', unit: 'Credits', totalCredits: quota.totalCredits }
+      }
+      if (/^ollama/.test(provider)) return { provider, name, kind: 'local', ok: true, remainingFraction: 1 }
+      const ov = ovProviders[provider]
+      if (ov && ov.balance && ov.balance.totalBalance != null) {
+        const bal = Number(ov.balance.totalBalance)
+        if (Number.isFinite(bal)) return { provider, name, kind: 'balance', ok: true, balance: bal, currency: ov.balance.currency || 'CNY' }
+      }
+      return { provider, name, kind: 'none', ok: false, error: '该套餐暂无余额接口' }
+    })
+    const defaultProvider = (live && live.provider) || (lastSummary && lastSummary.provider) || current || (plans[0] && plans[0].provider) || null
+    return { defaultProvider, plans, updatedAt: Date.now() }
+  }
 
   /** Latest non-zero provider-reported output tokens, or null. */
   function officialOutput(a) {
@@ -291,9 +500,10 @@ export function apply(ctx) {
     }
   }
 
-  async function snapshot() {
+  async function snapshot(port) {
     const names = providerNames()
     const ledger = await readLedger()
+    const overview = await getOverview(port)
     const live = liveSnapshot()
     let topSpeed = 0
     for (const s of recentSpeeds) if (s > topSpeed) topSpeed = s
@@ -301,13 +511,15 @@ export function apply(ctx) {
     if (live && typeof live.speed === 'number' && live.speed > topSpeed) topSpeed = live.speed
     // Full-scale grows with the busy traffic and never drops below 120 tok/s.
     const gaugeMax = niceGaugeMax(topSpeed)
+    const today = buildToday(ledger, names)
     return {
       ok: true,
       gaugeMax,
       now: Date.now(),
       live,
       last,
-      today: buildToday(ledger, names),
+      today,
+      fuel: buildFuel(today.plans, overview, live, last),
       ledger: ledger ? 'ok' : 'missing',
       updatedAt: Date.now(),
     }
@@ -324,7 +536,9 @@ export function apply(ctx) {
           return
         }
         if (path === '/whale-dashboard/status') {
-          snapshot()
+          const host = String((req.headers && req.headers.host) || '')
+          const m = /^(?:127\.0\.0\.1|localhost|\[::1\]):(\d+)$/.exec(host)
+          snapshot(m ? m[1] : null)
             .then((payload) => sendJson(res, 200, payload))
             .catch((error) => sendJson(res, 500, { ok: false, error: String(error && error.message || error) }))
           return
@@ -333,4 +547,7 @@ export function apply(ctx) {
       },
     }, 'whale-dashboard routes')
   }, 'whale-dashboard: http routes')
+
+  // Warm the provider console reading; failures surface as a fuel error state.
+  refreshQuota()
 }
