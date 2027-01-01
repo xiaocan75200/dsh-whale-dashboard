@@ -262,7 +262,7 @@ window.__ModuleLoader__.load({
                   x: lp[0].toFixed(1),
                   y: lp[1].toFixed(1),
                   fill: C.sub,
-                  fontSize: 9.5,
+                  fontSize: small ? 12.5 : 9.5,
                   textAnchor: 'middle',
                   dominantBaseline: 'middle',
                   fontFamily: MONO,
@@ -301,8 +301,8 @@ window.__ModuleLoader__.load({
         'svg',
         {
           viewBox: '0 0 220 150',
-          width: mini ? 46 : small ? 164 : 196,
-          height: mini ? 32 : small ? 112 : 134,
+          width: mini ? 46 : small ? 140 : 196,
+          height: mini ? 32 : small ? 95 : 134,
           'aria-hidden': true,
           style: { display: 'block', overflow: 'visible', flexShrink: 0, marginBottom: mini ? -4 : 0 },
         },
@@ -321,6 +321,7 @@ window.__ModuleLoader__.load({
     }
 
     function StatCard(props) {
+      var compact = !!props.compact
       return h(
         'div',
         {
@@ -328,19 +329,19 @@ window.__ModuleLoader__.load({
           style: {
             display: 'flex',
             flexDirection: 'column',
-            gap: 2,
-            padding: '7px 9px',
+            gap: 1,
+            padding: compact ? '5px 8px' : '7px 9px',
             borderRadius: 10,
             border: '1px solid ' + C.border,
             background: C.surface2,
             minWidth: 0,
           },
         },
-        h('span', { style: { fontSize: 9.5, color: C.sub, letterSpacing: 0.2, whiteSpace: 'nowrap' } }, props.label),
+        h('span', { style: { fontSize: compact ? 9 : 9.5, color: C.sub, letterSpacing: 0.2, whiteSpace: 'nowrap' } }, props.label),
         h(
           'span',
           { style: { display: 'flex', alignItems: 'baseline', gap: 3, minWidth: 0, whiteSpace: 'nowrap' } },
-          h('span', { style: { fontSize: 15.5, fontWeight: 650, fontFamily: MONO, fontVariantNumeric: 'tabular-nums', lineHeight: 1.25, color: C.text, whiteSpace: 'nowrap' } }, props.value),
+          h('span', { style: { fontSize: compact ? 14.5 : 15.5, fontWeight: 650, fontFamily: MONO, fontVariantNumeric: 'tabular-nums', lineHeight: 1.25, color: C.text, whiteSpace: 'nowrap' } }, props.value),
           props.unit ? h('span', { style: { fontSize: 9.5, color: C.sub } }, props.unit) : null,
         ),
       )
@@ -372,9 +373,19 @@ window.__ModuleLoader__.load({
       } else {
         modelText = '今日未用'
       }
+      if (compact) {
+        // Narrow left-sidebar panel: one line per plan keeps the block short.
+        return h(
+          'div',
+          { title: planTooltip(p), style: { display: 'flex', alignItems: 'baseline', gap: 6, minWidth: 0 } },
+          h('span', { style: { fontSize: 10.5, fontWeight: 600, flex: '1 1 auto', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, p.name),
+          h('span', { style: { fontSize: 9, color: C.sub, flex: '0 0 auto', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' } }, '调用 ' + fmtInt(p.calls)),
+          h('span', { style: { fontSize: 10.5, fontFamily: MONO, fontVariantNumeric: 'tabular-nums', flex: '0 0 auto' } }, fmtTokens(p.tokens)),
+        )
+      }
       return h(
         'div',
-        { title: planTooltip(p), style: { display: 'flex', flexDirection: 'column', gap: compact ? 2 : 3, minWidth: 0 } },
+        { title: planTooltip(p), style: { display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 } },
         h(
           'div',
           { style: { display: 'flex', alignItems: 'baseline', gap: 8, minWidth: 0 } },
@@ -505,7 +516,7 @@ window.__ModuleLoader__.load({
 
       return h(
         'div',
-        { style: { display: 'flex', flexDirection: 'column', gap: narrow ? 8 : 10, color: C.text, fontSize: 12, lineHeight: 1.35, fontFamily: 'inherit' } },
+        { style: { display: 'flex', flexDirection: 'column', gap: narrow ? 6 : 10, color: C.text, fontSize: 12, lineHeight: 1.35, fontFamily: 'inherit' } },
         h(
           'div',
           { style: { display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 } },
@@ -517,7 +528,7 @@ window.__ModuleLoader__.load({
         error ? h('div', { style: { fontSize: 10.5, color: C.err } }, '读数失败：' + error) : null,
         h(
           'div',
-          { style: { display: 'flex', gap: narrow ? 8 : 12, alignItems: narrow ? 'stretch' : 'center', flexWrap: 'wrap', flexDirection: narrow ? 'column' : 'row' } },
+          { style: { display: 'flex', gap: narrow ? 6 : 12, alignItems: narrow ? 'stretch' : 'center', flexWrap: 'wrap', flexDirection: narrow ? 'column' : 'row' } },
           h(
             'div',
             { style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, minWidth: narrow ? 0 : 150, alignSelf: narrow ? 'center' : 'auto', flex: '0 0 auto' } },
@@ -525,7 +536,7 @@ window.__ModuleLoader__.load({
             h(
               'div',
               { style: { display: 'flex', alignItems: 'baseline', gap: 4, fontFamily: MONO }, title: g.active ? '本次请求的输出速度' + (g.estimated ? '（生成中，按已输出字符估算）' : '') : '上一次请求的输出速度' },
-              h('span', { style: { fontSize: narrow ? 23 : 26, fontWeight: 700, lineHeight: 1, fontVariantNumeric: 'tabular-nums', color: g.speed == null ? C.sub : C.text } }, speedText),
+              h('span', { style: { fontSize: narrow ? 21 : 26, fontWeight: 700, lineHeight: 1, fontVariantNumeric: 'tabular-nums', color: g.speed == null ? C.sub : C.text } }, speedText),
               h('span', { style: { fontSize: 10, color: C.sub } }, g.estimated && g.active ? 'tok/s 估' : 'tok/s'),
             ),
             h('div', { title: modelLine, style: { fontSize: 9.5, color: C.sub, maxWidth: narrow ? 220 : 176, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, modelLine),
@@ -536,23 +547,25 @@ window.__ModuleLoader__.load({
             h(StatCard, {
               label: '首字节 TTFT',
               value: fmtMs(g.ttft),
+              compact: narrow,
               title:
                 (g.active ? '本次请求' : '上一次请求') +
                 '的首字节时间（实测流式首片）' +
                 (g.active ? '；顶部状态显示本次' : '；顶部状态显示空闲 · 上次'),
             }),
-            h(StatCard, { label: '今日调用', value: callsText, unit: has ? '次' : '' }),
+            h(StatCard, { label: '今日调用', value: callsText, unit: has ? '次' : '', compact: narrow }),
             h(StatCard, {
               label: '今日 Token',
               value: tokensText,
+              compact: narrow,
               title: '今日 Token 含缓存读写：入 ' + fmtInt(today.inputTokens) + ' · 出 ' + fmtInt(today.outputTokens) + ' · 缓存读 ' + fmtInt(today.cacheReadTokens),
             }),
-            h(StatCard, { label: '今日花费', value: costText, title: '来自 DSH 本地用量账本；套餐内流量通常记为 ¥0.00' }),
+            h(StatCard, { label: '今日花费', value: costText, compact: narrow, title: '来自 DSH 本地用量账本；套餐内流量通常记为 ¥0.00' }),
           ),
         ),
         h(
           'div',
-          { style: { display: 'flex', flexDirection: 'column', gap: narrow ? 5 : 7 } },
+          { style: { display: 'flex', flexDirection: 'column', gap: narrow ? 4 : 7 } },
           h(
             'div',
             { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 10, color: C.sub } },
@@ -700,7 +713,7 @@ window.__ModuleLoader__.load({
                 WebkitBackdropFilter: 'blur(18px)',
                 color: C.text,
                 boxSizing: 'border-box',
-                maxHeight: '54vh',
+                maxHeight: '42vh',
                 overflowY: 'auto',
               },
             },
