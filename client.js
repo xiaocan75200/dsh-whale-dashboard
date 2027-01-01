@@ -540,6 +540,14 @@ window.__ModuleLoader__.load({
       return { big: '--', unit: '无余额数据', sub: p.error || '' }
     }
 
+    var INLINE_VALUE_STYLE = {
+      fontFamily: MONO,
+      fontWeight: 600,
+      fontSize: 10,
+      color: C.text,
+      fontVariantNumeric: 'tabular-nums',
+    }
+
     var FUEL_BTN_STYLE = {
       display: 'inline-flex',
       alignItems: 'center',
@@ -690,7 +698,7 @@ window.__ModuleLoader__.load({
 
       return h(
         'div',
-        { style: { display: 'flex', flexDirection: 'column', gap: narrow ? 6 : 10, color: C.text, fontSize: 12, lineHeight: 1.35, fontFamily: 'inherit' } },
+        { style: { display: 'flex', flexDirection: 'column', gap: narrow ? 4 : 10, color: C.text, fontSize: 12, lineHeight: 1.35, fontFamily: 'inherit' } },
         h(
           'div',
           { style: { display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 } },
@@ -741,31 +749,38 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', title: '上一个套餐', onClick: function () { cycleFuel(-1) }, style: FUEL_BTN_STYLE }, '‹'),
             h('button', { type: 'button', title: '下一个套餐', onClick: function () { cycleFuel(1) }, style: FUEL_BTN_STYLE }, '›'),
           ),
-          h(
-            'div',
-            { style: { width: '100%', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: narrow ? 5 : 8 } },
-            h(StatCard, {
-              label: '首字节 TTFT',
-              value: fmtMs(g.ttft),
-              compact: narrow,
-              title:
-                (g.active ? '本次请求' : '上一次请求') +
-                '的首字节时间（实测流式首片）' +
-                (g.active ? '；顶部状态显示本次' : '；顶部状态显示空闲 · 上次'),
-            }),
-            h(StatCard, { label: '今日调用', value: callsText, unit: has ? '次' : '', compact: narrow }),
-            h(StatCard, {
-              label: '今日 Token',
-              value: tokensText,
-              compact: narrow,
-              title: '今日 Token 含缓存读写：入 ' + fmtInt(today.inputTokens) + ' · 出 ' + fmtInt(today.outputTokens) + ' · 缓存读 ' + fmtInt(today.cacheReadTokens),
-            }),
-            h(StatCard, { label: '今日花费', value: costText, compact: narrow, title: '来自 DSH 本地用量账本；套餐内流量通常记为 ¥0.00' }),
-          ),
+          narrow
+            ? h(
+                'div',
+                { style: { display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 10, rowGap: 2, fontSize: 9.5, color: C.sub, lineHeight: 1.3 } },
+                h('span', { title: '首字节 TTFT（实测流式首片）' }, 'TTFT ', h('b', { style: INLINE_VALUE_STYLE }, fmtMs(g.ttft))),
+                h('span', { title: '今日调用次数' }, '调用 ', h('b', { style: INLINE_VALUE_STYLE }, callsText)),
+                h('span', { title: '今日 Token（含缓存读写）' }, 'Token ', h('b', { style: INLINE_VALUE_STYLE }, tokensText)),
+                h('span', { title: '今日花费（账本口径，¥0.00 多为套餐内流量）' }, '花费 ', h('b', { style: INLINE_VALUE_STYLE }, costText)),
+              )
+            : h(
+                'div',
+                { style: { width: '100%', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 } },
+                h(StatCard, {
+                  label: '首字节 TTFT',
+                  value: fmtMs(g.ttft),
+                  title:
+                    (g.active ? '本次请求' : '上一次请求') +
+                    '的首字节时间（实测流式首片）' +
+                    (g.active ? '；顶部状态显示本次' : '；顶部状态显示空闲 · 上次'),
+                }),
+                h(StatCard, { label: '今日调用', value: callsText, unit: has ? '次' : '' }),
+                h(StatCard, {
+                  label: '今日 Token',
+                  value: tokensText,
+                  title: '今日 Token 含缓存读写：入 ' + fmtInt(today.inputTokens) + ' · 出 ' + fmtInt(today.outputTokens) + ' · 缓存读 ' + fmtInt(today.cacheReadTokens),
+                }),
+                h(StatCard, { label: '今日花费', value: costText, title: '来自 DSH 本地用量账本；套餐内流量通常记为 ¥0.00' }),
+              ),
         ),
         h(
           'div',
-          { style: { display: 'flex', flexDirection: 'column', gap: narrow ? 4 : 7 } },
+          { style: { display: 'flex', flexDirection: 'column', gap: narrow ? 3 : 7 } },
           h(
             'div',
             { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 10, color: C.sub } },
@@ -917,7 +932,7 @@ window.__ModuleLoader__.load({
                 WebkitBackdropFilter: 'blur(18px)',
                 color: C.text,
                 boxSizing: 'border-box',
-                maxHeight: '36vh',
+                maxHeight: '29vh',
                 overflowY: 'auto',
               },
             },
