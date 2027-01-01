@@ -2,6 +2,8 @@
 
 汽车仪表盘风格的 DeepSeek Harness 模型调用仪表盘。零依赖，一个 bundle 同时提供 Host 与 Web 客户端两半。
 
+![输入框下展开的仪表盘](docs/screenshots/composer.png)
+
 ## 功能
 
 - **输出速度**：大号速度表，实时显示当前（或上一次）模型请求的 `tok/s`
