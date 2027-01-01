@@ -1,0 +1,38 @@
+{
+  "format": 1,
+  "title": {
+    "en": "Xiaoyi's Plugins",
+    "zh": "小怡的插件"
+  },
+  "plugins": [
+    {
+      "name": "dsh-whale-dashboard",
+      "title": {
+        "en": "Whale Dashboard",
+        "zh": "小鲸鱼仪表盘"
+      },
+      "description": {
+        "en": "A car-dashboard-style gauge for model calls: live output speed, TTFT, today's calls, tokens, cost and per-plan usage. Place it in the composer dock, sidebar foot or right sidebar.",
+        "zh": "汽车仪表盘风格的模型调用仪表：实时速度、首字节、今日调用/Token/花费和各套餐消耗，可放在输入框下、左栏底部或右侧栏。"
+      },
+      "icon": "icon.svg",
+      "author": "小怡 / Xiaoyi",
+      "versions": [
+        {
+          "version": "0.1.0",
+          "publishTimestamp": 1798768740,
+          "source": {
+            "type": "npm"
+          },
+          "engines": {
+            "dsh": ">=0.4.0-rc.1 <0.7.0-0"
+          }
+        }
+      ],
+      "homepage": "https://github.com/xiaocan75200/dsh-whale-dashboard#readme",
+      "repository": {
+        "url": "https://github.com/xiaocan75200/dsh-whale-dashboard"
+      }
+    }
+  ]
+}
